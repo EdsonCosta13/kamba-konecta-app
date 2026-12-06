@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-AO">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>O meu painel · Kamba Konecta</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#205B43" />
+    <link rel="icon" href="assets/img/favicon.ico" sizes="32x32" />
+    <link rel="icon" type="image/png" href="assets/img/icon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700&family=Poppins:wght@500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="assets/css/main.css" />
+    <link rel="stylesheet" href="assets/css/components.css" />
+    <link rel="stylesheet" href="assets/css/layout.css" />
+    <link rel="stylesheet" href="assets/css/pages.css" />
+    <script src="assets/js/data.js" defer></script>
+    <script src="assets/js/app.js" defer></script>
+    <script src="assets/js/pages/painel.js" defer></script>
+  </head>
+  <!-- data-guard="auth": sem sessão, é enviado para entrar.html?redirect=painel.html -->
+  <body data-page="painel" data-guard="auth">
+    <noscript><p class="noscript">Este site precisa de JavaScript activo para mostrar todo o conteúdo.</p></noscript>
+
+    <div class="dash">
+      <a href="#conteudo" class="skip-link">Saltar para o conteúdo</a>
+
+      <aside class="dash__sidebar">
+        <a href="index.html" class="dash__logo" aria-label="Kamba Konecta — página inicial">
+          <span class="logo" style="--logo-h: 42px">
+            <img
+              src="assets/img/logo-kamba-konecta.webp"
+              alt="Kamba Konecta"
+              width="103"
+              height="42"
+              class="logo__img"
+              decoding="async"
+            />
+          </span>
+        </a>
+
+        <nav aria-label="Menu do painel" class="dash__nav">
+          <a href="painel.html" class="dash__link" aria-current="page">
+            <i data-icon="dashboard" data-size="18"></i><span>Visão geral</span>
+          </a>
+          <a href="oportunidades.html" class="dash__link">
+            <i data-icon="search" data-size="18"></i><span>Oportunidades</span>
+          </a>
+          <a href="sobre.html" class="dash__link"><i data-icon="heart" data-size="18"></i><span>Sobre nós</span></a>
+        </nav>
+
+        <div class="dash__cta">
+          <p><strong>Tens uma organização?</strong></p>
+          <p>Publica oportunidades e encontra voluntários.</p>
+          <a href="registar.html?tipo=organizacao" class="btn btn--accent btn--sm btn--block">Registar organização</a>
+        </div>
+      </aside>
+
+      <div class="dash__body">
+        <header class="dash__topbar">
+          <div class="dash__user">
+            <span class="dash__avatar" aria-hidden="true" data-user-avatar>KC</span>
+            <span class="dash__user-text">
+              <strong data-user-name></strong>
+              <small data-user-role></small>
+            </span>
+          </div>
+          <button type="button" class="btn btn--ghost btn--sm" data-action="logout">
+            <i data-icon="log-out" data-size="16"></i> Terminar sessão
+          </button>
+        </header>
+
+        <main id="conteudo" class="dash__main">
+          <div class="panel">
+            <header class="panel__head">
+              <div>
+                <h1>Olá, <span id="panel-first-name"></span> <span aria-hidden="true">👋</span></h1>
+                <p id="panel-intro" class="muted"></p>
+              </div>
+              <a href="oportunidades.html" class="btn btn--accent btn--md">
+                <i data-icon="search" data-size="16"></i> Explorar oportunidades
+              </a>
+            </header>
+
+            <div id="panel-stats" class="panel__stats"></div>
+
+            <section class="panel__section">
+              <h2>Próximas actividades</h2>
+              <div class="card">
+                <ul id="panel-agenda" class="agenda"></ul>
+              </div>
+            </section>
+
+            <section class="panel__section">
+              <h2>Recomendadas para ti</h2>
+              <div id="panel-recommended" class="grid grid--3"></div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>
