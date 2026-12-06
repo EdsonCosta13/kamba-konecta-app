@@ -1,10 +1,6 @@
 import type { User, UserRole } from '#shared/types'
 
-/**
- * Autenticação de demonstração (sem backend).
- * Guarda o utilizador num cookie para funcionar com SSR.
- * TODO: substituir por autenticação real (ex.: nuxt-auth-utils + API).
- */
+
 export function useAuth() {
   const user = useCookie<User | null>('kc_user', {
     default: () => null,
@@ -41,8 +37,6 @@ export function safeRedirect(value: unknown, fallback = '/painel') {
   return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : fallback
 }
 
-// crypto.randomUUID só existe em contextos seguros (HTTPS/localhost);
-// este id basta para a demonstração em qualquer rede.
 function newId() {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 }
