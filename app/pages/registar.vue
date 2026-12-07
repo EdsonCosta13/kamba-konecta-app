@@ -13,6 +13,7 @@ const email = ref('')
 const password = ref('')
 const terms = ref(false)
 const errors = reactive({ name: '', email: '', password: '', terms: '' })
+const formError = ref('')
 const loading = ref(false)
 
 const roles: { value: UserRole; label: string; icon: string; text: string }[] = [
@@ -22,10 +23,13 @@ const roles: { value: UserRole; label: string; icon: string; text: string }[] = 
 
 const nameLabel = computed(() => (role.value === 'organizacao' ? 'Nome da organização' : 'Nome completo'))
 
+// As mesmas regras que a API aplica (secção 5 das regras de negócio)
 function validate() {
-  errors.name = name.value.trim().length >= 2 ? '' : 'Indica o nome.'
-  errors.email = /^\S+@\S+\.\S+$/.test(email.value) ? '' : 'Introduz um email válido.'
-  errors.password = password.value.length >= 6 ? '' : 'Usa pelo menos 6 caracteres.'
+  const trimmed = name.value.trim()
+  errors.name = trimmed.length < 2 ? 'Indica o nome.' : trimmed.length > 120 ? 'Usa no máximo 120 caracteres.' : ''
+  errors.email = /^\S+@\S+\.\S+$/.test(email.value.trim()) ? '' : 'Introduz um email válido.'
+  errors.password =
+    password.value.length < 6 ? 'Usa pelo menos 6 caracteres.' : password.value.length > 200 ? 'Usa no máximo 200 caracteres.' : ''
   errors.terms = terms.value ? '' : 'Tens de aceitar os termos para continuar.'
   return !Object.values(errors).some(Boolean)
 }
@@ -33,8 +37,30 @@ function validate() {
 async function onSubmit() {
   if (!validate()) return
   loading.value = true
-  await register({ name: name.value.trim(), email: email.value, password: password.value, role: role.value })
-  await navigateTo(safeRedirect(route.query.redirect))
+  formError.value = ''
+  try {
+    await register({ name: name.value.trim(), email: email.value.trim(), password: password.value, role: role.value })
+    await navigateTo(safeRedirect(route.query.redirect))
+  } catch (error) {
+    showErrors(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+function showErrors(error: unknown) {
+  // 409: "Já existe uma conta com este email"
+  if (apiStatus(error) === 409) {
+    errors.email = apiErrorMessage(error)
+    return
+  }
+  // 400: um problema por campo ("email: Email inválido")
+  const fields = apiFieldErrors(error)
+  errors.name = fields.name ?? ''
+  errors.email = fields.email ?? ''
+  errors.password = fields.password ?? ''
+  errors.terms = fields.acceptTerms ?? ''
+  if (!Object.values(errors).some(Boolean)) formError.value = apiErrorMessage(error)
 }
 </script>
 
@@ -90,6 +116,8 @@ async function onSubmit() {
         </label>
         <p v-if="errors.terms" class="terms__error">{{ errors.terms }}</p>
       </div>
+
+      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
 
       <BaseButton type="submit" variant="primary" size="lg" block :loading="loading">Criar conta</BaseButton>
     </form>
@@ -202,6 +230,14 @@ async function onSubmit() {
   height: 18px;
   margin-top: 2px;
   accent-color: var(--kc-forest);
+}
+
+.form-error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: rgb(180 67 47 / 0.08);
+  color: var(--color-danger);
+  font-size: var(--text-sm);
 }
 
 .terms__error {

@@ -1,4 +1,5 @@
 // Tipos partilhados entre a app (app/) e o servidor (server/).
+// Seguem as respostas da API (kamba-connect-api): ver docs/REGRAS-DE-NEGOCIO.md, secção 8.
 
 export type CategorySlug =
   | 'educacao'
@@ -18,6 +19,7 @@ export interface Category {
 export type Commitment = 'pontual' | 'recorrente'
 
 export interface Organization {
+  id: string
   name: string
   initials: string
 }
@@ -40,6 +42,9 @@ export interface Opportunity {
   spotsTaken: number
   requirements: string[]
 }
+
+/** Os campos que uma organização envia ao publicar ou editar uma oportunidade. */
+export type OpportunityInput = Omit<Opportunity, 'id' | 'organization' | 'spotsTaken'>
 
 /** Quantas oportunidades há em cada província, causa e mês (pesquisa e mosaico da página inicial). */
 export interface OpportunityFacets {
@@ -64,4 +69,63 @@ export interface User {
   name: string
   email: string
   role: UserRole
+  /** A organização que a conta gere (só contas `organizacao`). */
+  organization: Organization | null
+  createdAt: string
+}
+
+export type ApplicationStatus = 'pendente' | 'confirmada' | 'recusada' | 'cancelada' | 'concluida'
+
+interface ApplicationBase {
+  id: string
+  status: ApplicationStatus
+  message: string | null
+  /** Só nas concluídas. */
+  hours: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** Uma candidatura vista pelo voluntário: com a oportunidade. */
+export interface MyApplication extends ApplicationBase {
+  opportunity: Opportunity
+}
+
+/** Uma candidatura vista pela organização: com o voluntário. */
+export interface ReceivedApplication extends ApplicationBase {
+  volunteer: { id: string; name: string; email: string }
+}
+
+/** Uma oportunidade da organização, com o número de candidaturas por estado. */
+export interface ManagedOpportunity extends Opportunity {
+  applications: Record<ApplicationStatus, number>
+}
+
+/** Números do painel de um voluntário. */
+export interface VolunteerStats {
+  role: 'voluntario'
+  hours: number
+  /** Horas das participações concluídas este mês: o "+6 este mês". */
+  hoursThisMonth: number
+  completed: number
+  /** Candidaturas pendentes e confirmadas. */
+  active: number
+}
+
+/** Números do painel de uma organização. */
+export interface OrganizationStats {
+  role: 'organizacao'
+  opportunities: number
+  /** Pessoas distintas com candidatura pendente, confirmada ou concluída. */
+  volunteers: number
+  hours: number
+}
+
+export type DashboardStats = VolunteerStats | OrganizationStats
+
+/** Corpo dos erros da API: em validação, `message` é uma lista "campo: problema". */
+export interface ApiErrorBody {
+  statusCode: number
+  message: string | string[]
+  error?: string
 }

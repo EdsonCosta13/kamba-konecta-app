@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { CategorySlug } from '#shared/types'
-import { getCategory } from '#shared/utils/catalog'
+import type { CategorySlug, Opportunity, OpportunityFacets, PlatformStats } from '#shared/types'
 import type { MediaVideo } from '~/utils/media'
 
 const { brand } = useAppConfig()
+const { getCategory } = useCatalog()
 
 useSeoMeta({
   description: brand.description,
@@ -12,9 +12,9 @@ useSeoMeta({
 })
 
 const [{ data: featured }, { data: stats }, { data: facets }] = await Promise.all([
-  useFetch('/api/opportunities', { query: { limit: 6 } }),
-  useFetch('/api/stats'),
-  useFetch('/api/facets'),
+  useFetch<Opportunity[]>('/api/opportunities', { query: { limit: 6 } }),
+  useFetch<PlatformStats>('/api/stats'),
+  useFetch<OpportunityFacets>('/api/facets'),
 ])
 
 /* ---------- HERO ----------

@@ -1,11 +1,17 @@
 <script setup lang="ts">
-const { user, logout } = useAuth()
+const { user, isOrganization, logout } = useAuth()
 
-const nav = [
+const nav = computed(() => [
   { label: 'Visão geral', to: '/painel', icon: 'dashboard' },
+  isOrganization.value
+    ? { label: 'Publicar oportunidade', to: '/painel/oportunidades/nova', icon: 'sparkle' }
+    : { label: 'As minhas candidaturas', to: '/painel/candidaturas', icon: 'hand' },
   { label: 'Oportunidades', to: '/oportunidades', icon: 'search' },
   { label: 'Sobre nós', to: '/sobre', icon: 'heart' },
-]
+])
+
+// Uma organização aparece com as iniciais dela (as mesmas dos cartões das oportunidades)
+const avatar = computed(() => user.value?.organization?.initials ?? initials(user.value?.name ?? 'KC'))
 </script>
 
 <template>
@@ -24,7 +30,12 @@ const nav = [
         </NuxtLink>
       </nav>
 
-      <div class="dash__cta">
+      <div v-if="isOrganization" class="dash__cta">
+        <p><strong>Precisas de mais mãos?</strong></p>
+        <p>Publica uma oportunidade e recebe candidaturas de voluntários.</p>
+        <BaseButton to="/painel/oportunidades/nova" variant="accent" size="sm" block>Publicar oportunidade</BaseButton>
+      </div>
+      <div v-else class="dash__cta">
         <p><strong>Tens uma organização?</strong></p>
         <p>Publica oportunidades e encontra voluntários.</p>
         <BaseButton to="/registar?tipo=organizacao" variant="accent" size="sm" block>Registar organização</BaseButton>
@@ -34,7 +45,7 @@ const nav = [
     <div class="dash__body">
       <header class="dash__topbar">
         <div class="dash__user">
-          <span class="dash__avatar" aria-hidden="true">{{ initials(user?.name ?? 'KC') }}</span>
+          <span class="dash__avatar" aria-hidden="true">{{ avatar }}</span>
           <span class="dash__user-text">
             <strong>{{ user?.name }}</strong>
             <small>{{ user?.role === 'organizacao' ? 'Organização' : 'Voluntário' }}</small>

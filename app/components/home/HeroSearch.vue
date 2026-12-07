@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { OpportunityFacets } from '#shared/types'
-import { CATEGORIES, PROVINCES } from '#shared/utils/catalog'
 
 // <HomeHeroSearch :facets="facets" />
 // Barra de pesquisa da página inicial: Onde (província) · Quando (mês) · O quê (causa).
 // É um formulário GET normal para /oportunidades: funciona mesmo sem JavaScript. Com
 // JavaScript, envia só os campos preenchidos (URL mais limpo) e navega sem recarregar.
 const props = defineProps<{ facets?: OpportunityFacets | null }>()
+const { categories, provinces } = useCatalog()
 
 type FieldKey = 'provincia' | 'mes' | 'categoria'
 
@@ -21,7 +21,7 @@ const fields = computed(() => [
     key: 'provincia' as const,
     label: 'Onde',
     placeholder: 'Todas as províncias',
-    options: PROVINCES.map((p) => ({ value: p, label: withCount(p, props.facets?.provinces[p]) })),
+    options: provinces.value.map((p) => ({ value: p, label: withCount(p, props.facets?.provinces[p]) })),
   },
   {
     key: 'mes' as const,
@@ -33,7 +33,7 @@ const fields = computed(() => [
     key: 'categoria' as const,
     label: 'O quê',
     placeholder: 'Todas as causas',
-    options: CATEGORIES.map((c) => ({ value: c.slug, label: withCount(c.label, props.facets?.categories[c.slug]) })),
+    options: categories.value.map((c) => ({ value: c.slug, label: withCount(c.label, props.facets?.categories[c.slug]) })),
   },
 ])
 

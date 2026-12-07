@@ -6,7 +6,11 @@ Plataforma de voluntariado e acção social. Este repositório contém o **templ
 
 A documentação da **Fase 2 — Conceção e Design** (arquitectura da informação, design visual e especificação de média e interactividade) está em [`docs/README.md`](docs/README.md).
 
+As **regras de negócio** (actores, permissões, vagas, ciclo das candidaturas, contrato da API e critérios de aceitação) estão em [`docs/REGRAS-DE-NEGOCIO.md`](docs/REGRAS-DE-NEGOCIO.md). O documento também serve de prompt para gerar a API com um assistente de IA.
+
 ## Começar
+
+Os dados (oportunidades, contas, candidaturas) vêm da API, no repositório [`kamba-connect-api`](../kamba-connect-api). Arranca-a primeiro (porta 3001, ver o README dela) e depois:
 
 ```bash
 npm install
@@ -14,6 +18,30 @@ npm run dev        # http://localhost:3000
 npm run build      # build de produção
 npm run preview    # pré-visualizar o build
 ```
+
+Para entrar, usa as contas de demonstração criadas pela seed da API (palavra-passe `kamba2026`): `voluntario@example.com` (Ana Domingos) e `organizacao@example.com` (Mar Limpo Angola). A página **Entrar** mostra-as e preenche o formulário com um clique.
+
+### Variáveis de ambiente
+
+Os valores por omissão servem para desenvolvimento. Em produção, definem-se como variáveis de ambiente do servidor (ver [`.env.example`](.env.example)):
+
+| Variável | Por omissão | Descrição |
+| --- | --- | --- |
+| `NUXT_API_BASE` | `http://localhost:3001/api` | O `{{baseUrl}}` da API. O servidor do Nuxt encaminha `/api/<rota>` para `<baseUrl>/<rota>`. Sem o `/api` no fim (`http://localhost:3001`), acrescenta-o |
+| `NUXT_SESSION_COOKIE_SECURE` | `true` (`false` no `npm run dev`) | Cookies da sessão só por HTTPS. `false` para servir o build por `http://` fora de `localhost`. Definida no `.env`, vale também no `npm run dev` |
+| `NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS` | `true` | Mostra as contas de demonstração na página Entrar |
+
+### Ligação à API
+
+O navegador fala só com o Nuxt. Os pedidos a `/api/**` chegam ao servidor do Nuxt, que os encaminha para a API com o mesmo caminho a partir do `{{baseUrl}}` (`/api/auth/me` → `http://localhost:3001/api/auth/me`), a mesma query e o mesmo corpo, e devolve a resposta tal como vem (incluindo os erros, `{ statusCode, message, error }`). Por isso os caminhos e as formas das respostas são os do contrato da API (secção 8 das regras de negócio).
+- **Catálogo.** As causas e as províncias vêm de `GET /api/categories` e `/api/provinces`, carregadas uma vez no SSR (`app/plugins/catalog.ts`, `useCatalog()`) e enviadas ao navegador no payload.
+
+- **Sessão.** `POST /api/auth/login` e `/api/auth/register` guardam o access token e o refresh token em cookies `httpOnly` e `SameSite=Lax` (`kc_access`, `kc_refresh`), e devolvem ao navegador só `{ user }`: o JavaScript da página nunca vê os tokens. Em cada pedido, o servidor do Nuxt junta o cabeçalho `Authorization: Bearer …`.
+- **Renovação.** Quando o access token expira (15 minutos), o servidor do Nuxt troca o refresh token por um par novo e actualiza os cookies, antes de encaminhar o pedido ou de renderizar a página. Os pedidos simultâneos com o mesmo refresh token partilham uma só renovação: a API termina a sessão inteira se um refresh token for usado duas vezes (RN-07). Com várias instâncias do Nuxt, o balanceador tem de enviar cada navegador sempre para a mesma.
+- **`POST /api/auth/logout`** termina a sessão na API e apaga os cookies. `/api/auth/refresh` não está disponível para o navegador.
+- **IP do visitante.** O Nuxt envia-o à API em `X-Forwarded-For`, para os limites de pedidos (10 por minuto no login) contarem por pessoa e não pelo servidor do Nuxt. A API precisa de `TRUST_PROXY=1`.
+
+O código está em `server/` (o encaminhamento) e em `app/composables/useAuth.ts` (a conta com sessão, carregada no SSR por `app/plugins/auth.ts`).
 
 ### Versão estática (HTML, CSS e JS puro)
 
@@ -26,13 +54,17 @@ Os detalhes estão em [`versao-html/LEIA-ME.md`](versao-html/LEIA-ME.md).
 | Rota                  | Descrição                                               | Layout      |
 | --------------------- | ------------------------------------------------------- | ----------- |
 | `/`                   | Página inicial (hero com pesquisa, histórias em vídeo, mosaico de causas e províncias…) | `default`   |
-| `/oportunidades`      | Lista com pesquisa e filtros (sincronizados no URL)     | `default`   |
-| `/oportunidades/:id`  | Detalhe da oportunidade e candidatura                   | `default`   |
+| `/oportunidades`      | Lista com pesquisa e filtros sincronizados no URL (causa, província, mês, compromisso, só com vagas, organização), 12 de cada vez com "Mostrar mais" | `default`   |
+| `/oportunidades/:id`  | Detalhe da oportunidade e candidatura ("Quero participar", estado e cancelamento) | `default`   |
 | `/impacto`            | O voluntariado em números: gráficos do mundo e de Angola, com fontes | `default` |
 | `/historias`          | Vídeos, galeria de fotografias (com vista ampliada) e créditos | `default` |
 | `/sobre`              | Missão e valores                                        | `default`   |
 | `/entrar`, `/registar`| Autenticação (voluntário ou organização)                | `auth`      |
-| `/painel`             | Painel do utilizador (protegido)                        | `dashboard` |
+| `/painel`             | Painel (sessão): números, próximas actividades e recomendações (voluntário) ou as oportunidades da organização | `dashboard` |
+| `/painel/candidaturas` | As candidaturas do voluntário, com filtro e cancelamento | `dashboard` |
+| `/painel/oportunidades/nova` | Publicar uma oportunidade (organização)          | `dashboard` |
+| `/painel/oportunidades/:id` | Candidaturas recebidas: confirmar, recusar, concluir com as horas; apagar (organização) | `dashboard` |
+| `/painel/oportunidades/:id/editar` | Editar uma oportunidade (organização)     | `dashboard` |
 | `/guia-de-estilo`     | Guia vivo de cores, tipografia e componentes            | `default`   |
 
 ## Estrutura
@@ -43,25 +75,27 @@ app/
   app.config.ts           # nome, slogan, contactos e redes da marca
   components/
     AppHeader / AppFooter / AppLogo / AppIcon / SectionHeading
-    base/                 # <BaseButton> <BaseCard> <BaseBadge> <BaseInput> <BaseSelect>
-    opportunity/Card.vue  # <OpportunityCard>
+    base/                 # <BaseButton> <BaseCard> <BaseBadge> <BaseInput> <BaseSelect> <BaseTextarea>
+    opportunity/          # <OpportunityCard>, <OpportunityForm> (publicar e editar)
     dashboard/StatCard.vue
     chart/                # <ChartFrame> <ChartBars> <ChartGroupedBars> <ChartDumbbell> <ChartSegmented>
     home/HeroSearch.vue   # <HomeHeroSearch> pesquisa "Onde / Quando / O quê" da página inicial
     media/                # <MediaPhoto> (WebP responsivo) <MediaVideo> (YouTube ao clicar) <MediaLightbox> <MediaVideoDialog>
     CountUp.vue           # números que contam até ao valor ao aparecerem
-  composables/            # useAuth (sessão de demonstração), useActiveOpportunity (transição cartão → detalhe)
+  composables/            # useAuth (a conta com sessão), useCatalog (causas e províncias da API), useActiveOpportunity (transição cartão → detalhe)
   layouts/                # default, auth, dashboard
-  middleware/             # auth, guest, transicoes.global (View Transitions vs. transições do Vue)
-  plugins/reveal.ts       # directiva v-reveal (aparecer ao fazer scroll)
+  middleware/             # auth, guest, organizacao, voluntario, transicoes.global (View Transitions vs. transições do Vue)
+  plugins/                # auth.ts (carrega a conta no SSR), catalog.ts (causas e províncias), reveal.ts (directiva v-reveal)
   pages/
-  utils/                  # formatação, cores das causas, media.ts (fotos e vídeos), impact.ts (dados e fontes)
+  utils/                  # formatação e datas de Angola, erros da API (api.ts), cores das causas, media.ts, impact.ts
   error.vue               # páginas 404/500
 public/images/voluntariado/ # fotografias WebP (640/1280 px), licenças livres — créditos em /historias
 server/
-  api/                    # GET /api/opportunities (?q=&category=&province=&month=), /api/opportunities/:id, /api/stats, /api/facets
-  utils/mock-data.ts      # dados de exemplo
-shared/                   # tipos e catálogos usados pela app e pela API
+  api/auth/               # login, register, logout: os tokens da API em cookies httpOnly
+  api/[...path].ts        # encaminha o resto de /api/** para a API, com o access token
+  middleware/session.ts   # IP do visitante e renovação da sessão antes de renderizar
+  utils/kamba-api.ts      # pedidos à API, cookies da sessão e renovação dos tokens
+shared/                   # tipos (as respostas da API) e os rótulos dos estados das candidaturas
 ```
 
 ## Paleta de cores
@@ -87,7 +121,8 @@ Os gráficos usam tokens próprios (`--chart-1` verde `#16825E`, `--chart-2` âm
 
 ## Próximos passos
 
-- [ ] Base de dados e API real (substituir `server/utils/mock-data.ts`)
-- [ ] Autenticação real (ex.: `nuxt-auth-utils`) no lugar de `useAuth`
-- [ ] Candidaturas (`POST /api/applications`) e área da organização para publicar oportunidades
+- [x] Base de dados e API real ([`kamba-connect-api`](../kamba-connect-api))
+- [x] Autenticação real: sessão com os tokens da API em cookies httpOnly
+- [x] Candidaturas (`POST /api/applications`) e área da organização para publicar oportunidades
 - [ ] Imagens reais das acções em `app/assets/images`
+- [x] Filtros "só com vagas", "compromisso" e organização na lista (`available`, `commitment`, `organization`), com paginação (`limit`, `offset`)

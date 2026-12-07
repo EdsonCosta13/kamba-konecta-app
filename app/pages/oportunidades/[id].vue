@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { getCategory } from '#shared/utils/catalog'
+import type { MyApplication, Opportunity } from '#shared/types'
 
 const route = useRoute()
-const { isLoggedIn } = useAuth()
+const { user, isLoggedIn, isVolunteer, sessionExpired } = useAuth()
+const { getCategory } = useCatalog()
 
-const { data: opportunity, error } = await useFetch(`/api/opportunities/${route.params.id}`)
+const [{ data: opportunity, error, refresh: refreshOpportunity }, { data: myApplications }] = await Promise.all([
+  useFetch<Opportunity>(`/api/opportunities/${route.params.id}`),
+  // O voluntário vê aqui o estado da sua candidatura a esta oportunidade
+  useFetch<MyApplication[]>('/api/me/applications', { immediate: isVolunteer.value, default: () => [] }),
+])
 
-if (error.value || !opportunity.value) {
-  throw createError({ statusCode: 404, message: 'Oportunidade não encontrada', fatal: true })
-}
+if (error.value || !opportunity.value) throw pageError(error.value, 'Oportunidade não encontrada')
 
 const opp = computed(() => opportunity.value!)
 const category = computed(() => getCategory(opp.value.category))
@@ -26,18 +29,69 @@ useSeoMeta({
   ogDescription: () => opp.value.summary,
 })
 
-// Candidatura de demonstração (sem backend).
-const applied = ref(false)
+// A candidatura activa desta conta (só há uma que não esteja cancelada, RN-36)
+const application = computed(() =>
+  myApplications.value?.find((a) => a.opportunity.id === opp.value.id && a.status !== 'cancelada'),
+)
+const isOwner = computed(() => !!user.value?.organization && user.value.organization.id === opp.value.organization.id)
+
+// O que o cartão lateral mostra, do caso mais específico para o mais geral
+const state = computed(() => {
+  if (application.value) return application.value.status
+  if (isOwner.value) return 'owner'
+  if (user.value?.role === 'organizacao') return 'organization'
+  if (hasTakenPlace(opp.value)) return 'past'
+  if (left.value === 0) return 'full'
+  return 'open'
+})
+
+const message = ref('')
 const applying = ref(false)
+const cancelling = ref(false)
+const actionError = ref('')
 
 async function apply() {
   if (!isLoggedIn.value) {
     return navigateTo({ path: '/entrar', query: { redirect: route.fullPath } })
   }
   applying.value = true
-  await new Promise((r) => setTimeout(r, 600)) // TODO: POST /api/applications
-  applying.value = false
-  applied.value = true
+  actionError.value = ''
+  try {
+    const created = await $fetch<MyApplication>('/api/applications', {
+      method: 'POST',
+      body: { opportunityId: opp.value.id, message: message.value.trim() || undefined },
+    })
+    opportunity.value = created.opportunity
+    myApplications.value = [...(myApplications.value ?? []), created]
+    message.value = ''
+  } catch (err) {
+    await showActionError(err)
+  } finally {
+    applying.value = false
+  }
+}
+
+async function cancel() {
+  const current = application.value
+  if (!current || !confirm('Cancelar a tua candidatura? A vaga fica livre para outra pessoa.')) return
+  cancelling.value = true
+  actionError.value = ''
+  try {
+    const updated = await $fetch<MyApplication>(`/api/applications/${current.id}/cancel`, { method: 'POST' })
+    opportunity.value = updated.opportunity
+    myApplications.value = (myApplications.value ?? []).map((a) => (a.id === updated.id ? updated : a))
+  } catch (err) {
+    await showActionError(err)
+  } finally {
+    cancelling.value = false
+  }
+}
+
+async function showActionError(err: unknown) {
+  if (apiStatus(err) === 401) return sessionExpired()
+  // 409: vagas esgotadas, já decorreu, já te candidataste… As vagas podem ter mudado entretanto.
+  actionError.value = apiErrorMessage(err)
+  if (apiStatus(err) === 409) await refreshOpportunity()
 }
 </script>
 
@@ -69,7 +123,7 @@ async function apply() {
           <p>{{ opp.description }}</p>
         </section>
 
-        <section>
+        <section v-if="opp.requirements.length">
           <h2>O que precisas</h2>
           <ul class="detail__reqs">
             <li v-for="req in opp.requirements" :key="req">
@@ -83,6 +137,9 @@ async function apply() {
           <div>
             <h3>{{ opp.organization.name }}</h3>
             <p class="muted">Organização parceira da Kamba Konecta em {{ opp.province }}.</p>
+            <NuxtLink :to="{ path: '/oportunidades', query: { organizacao: opp.organization.id } }" class="detail__org-link">
+              Ver todas as oportunidades <AppIcon name="arrow-right" :size="14" />
+            </NuxtLink>
           </div>
         </BaseCard>
       </article>
@@ -124,25 +181,65 @@ async function apply() {
 
           <!-- O botão encolhe e dá lugar à confirmação, que aparece com um pequeno ressalto -->
           <Transition name="kc-swap" mode="out-in">
-            <div v-if="applied" key="ok" class="info__success" role="status">
-              <span class="info__check"><AppIcon name="check" :size="20" /></span>
-              <span><strong>Candidatura enviada!</strong> A organização vai contactar-te em breve.</span>
+            <div v-if="state === 'pendente' || state === 'confirmada'" key="ok" class="info__status">
+              <div class="info__success" role="status">
+                <span class="info__check"><AppIcon name="check" :size="20" /></span>
+                <span v-if="state === 'pendente'">
+                  <strong>Candidatura enviada!</strong> A organização vai contactar-te em breve.
+                </span>
+                <span v-else><strong>Candidatura confirmada!</strong> A organização conta contigo.</span>
+              </div>
+              <BaseButton variant="ghost" size="sm" :loading="cancelling" @click="cancel">Cancelar candidatura</BaseButton>
             </div>
-            <BaseButton
-              v-else
-              key="apply"
-              variant="accent"
-              size="lg"
-              block
-              :disabled="left === 0"
-              :loading="applying"
-              @click="apply"
-            >
-              {{ left === 0 ? 'Vagas esgotadas' : applying ? 'A enviar…' : 'Quero participar' }}
-            </BaseButton>
+
+            <div v-else-if="state === 'concluida'" key="done" class="info__success" role="status">
+              <span class="info__check"><AppIcon name="check" :size="20" /></span>
+              <span>
+                <strong>Participação concluída.</strong>
+                Contaste com {{ application?.hours }} {{ application?.hours === 1 ? 'hora' : 'horas' }} de voluntariado.
+              </span>
+            </div>
+
+            <p v-else-if="state === 'recusada'" key="rejected" class="info__notice" role="status">
+              A organização não aceitou a tua candidatura a esta oportunidade.
+            </p>
+
+            <div v-else-if="state === 'owner'" key="owner" class="info__status">
+              <BaseButton :to="`/painel/oportunidades/${opp.id}`" variant="primary" size="lg" block>
+                <AppIcon name="users" :size="18" /> Gerir candidaturas
+              </BaseButton>
+              <p class="info__note">Esta oportunidade é da tua organização.</p>
+            </div>
+
+            <div v-else key="apply" class="info__status">
+              <BaseTextarea
+                v-if="isVolunteer && state === 'open'"
+                v-model="message"
+                label="Mensagem para a organização (opcional)"
+                placeholder="Porque queres participar, a tua experiência…"
+                :rows="3"
+                :maxlength="500"
+              />
+              <BaseButton
+                variant="accent"
+                size="lg"
+                block
+                :disabled="state !== 'open'"
+                :loading="applying"
+                @click="apply"
+              >
+                <template v-if="state === 'past'">Esta oportunidade já decorreu</template>
+                <template v-else-if="state === 'full'">Vagas esgotadas</template>
+                <template v-else>{{ applying ? 'A enviar…' : 'Quero participar' }}</template>
+              </BaseButton>
+            </div>
           </Transition>
           <Transition name="kc-fade">
-            <p v-if="!isLoggedIn && left > 0 && !applied" class="info__note">Vais precisar de iniciar sessão.</p>
+            <p v-if="actionError" class="info__error" role="alert">{{ actionError }}</p>
+          </Transition>
+          <Transition name="kc-fade">
+            <p v-if="state === 'organization'" class="info__note">Só as contas de voluntário se podem candidatar.</p>
+            <p v-else-if="!isLoggedIn && state === 'open'" class="info__note">Vais precisar de iniciar sessão.</p>
           </Transition>
         </BaseCard>
       </aside>
@@ -333,6 +430,15 @@ async function apply() {
   font-size: var(--text-lg);
 }
 
+.detail__org-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
 .detail__avatar {
   display: grid;
   place-items: center;
@@ -433,6 +539,27 @@ async function apply() {
   stroke-dasharray: 24;
   stroke-dashoffset: 24;
   animation: kc-draw 0.45s var(--ease-out) 0.3s forwards;
+}
+
+.info__status {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.info__notice {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: #eeece6;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.info__error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: rgb(180 67 47 / 0.08);
+  color: var(--color-danger);
+  font-size: var(--text-sm);
 }
 
 .info__note {

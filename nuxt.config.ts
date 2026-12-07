@@ -5,6 +5,25 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/main.css'],
 
+  // Valores por omissão; em produção mudam-se com variáveis de ambiente (ver .env.example).
+  runtimeConfig: {
+    // O baseUrl da API (kamba-connect-api). O servidor do Nuxt encaminha /api/<rota> para
+    // <baseUrl>/<rota>: /api/auth/login → http://localhost:3001/api/auth/login. Sem o /api no fim
+    // (http://localhost:3001), acrescenta-o: todas as rotas da API estão em /api.
+    apiBase: 'http://localhost:3001/api', // NUXT_API_BASE
+    // Cookies da sessão só por HTTPS. Desligado em desenvolvimento ($development, abaixo).
+    sessionCookieSecure: true, // NUXT_SESSION_COOKIE_SECURE
+    public: {
+      // Mostra as contas de demonstração (da seed da API) na página de entrada
+      showDemoAccounts: true, // NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS
+    },
+  },
+
+  // `nuxt dev` corre em http://localhost: os cookies Secure não seriam guardados por todos os navegadores
+  $development: {
+    runtimeConfig: { sessionCookieSecure: false },
+  },
+
   router: {
     // Âncoras na mesma página (ex.: /#como-funciona) deslizam suavemente.
     // Mudanças de página saltam logo para o topo, para não competirem com a transição.

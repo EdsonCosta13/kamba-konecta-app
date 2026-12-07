@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { Opportunity } from '#shared/types'
-import { getCategory } from '#shared/utils/catalog'
 
 const props = defineProps<{ opportunity: Opportunity }>()
+const { getCategory } = useCatalog()
 
 const category = computed(() => getCategory(props.opportunity.category))
 const left = computed(() => spotsLeft(props.opportunity.spots, props.opportunity.spotsTaken))
