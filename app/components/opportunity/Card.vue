@@ -8,7 +8,6 @@ const category = computed(() => getCategory(props.opportunity.category))
 const left = computed(() => spotsLeft(props.opportunity.spots, props.opportunity.spotsTaken))
 const filled = computed(() => Math.round((props.opportunity.spotsTaken / props.opportunity.spots) * 100))
 const tone = computed(() => categoryTone(props.opportunity.category))
-const photo = computed(() => categoryPhoto(props.opportunity.category))
 
 // Faixa colorida partilhada com o cabeçalho do detalhe (ver useActiveOpportunity).
 const activeId = useActiveOpportunity()
@@ -30,9 +29,13 @@ function onOpen() {
 
 <template>
   <BaseCard as="article" :padded="false" interactive class="opp">
-    <!-- Fotografia da causa com um véu na cor da causa; o ícone fica num círculo -->
+    <!-- A imagem da oportunidade (ou a fotografia da causa) com um véu na cor da causa; o ícone fica num círculo -->
     <div ref="band" class="opp__band" :class="`opp__band--${tone}`" :style="bandStyle">
-      <MediaPhoto :photo="photo" sizes="(min-width: 960px) 380px, (min-width: 600px) 50vw, 100vw" class="opp__photo" />
+      <OpportunityPhoto
+        :opportunity="opportunity"
+        sizes="(min-width: 960px) 380px, (min-width: 600px) 50vw, 100vw"
+        class="opp__photo"
+      />
       <span class="opp__icon"><AppIcon :name="category.icon" :size="20" /></span>
     </div>
 

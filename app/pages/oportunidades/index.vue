@@ -42,24 +42,34 @@ watch([debouncedSearch, category, province, month, commitment, onlyAvailable, or
   })
 })
 
-// Os filtros vazios seguem como ?category= e a API ignora-os (RN-51)
-const filters = computed(() => ({
-  q: debouncedSearch.value,
-  category: category.value,
-  province: province.value,
-  month: month.value,
-  commitment: commitment.value,
-  available: onlyAvailable.value ? 'true' : '',
-  organization: organization.value,
-}))
+// Só os filtros preenchidos seguem para a API (/api/opportunities?category=ambiente&limit=13)
+const filters = computed(() => {
+  const all: Record<string, string> = {
+    q: debouncedSearch.value.trim(),
+    category: category.value,
+    province: province.value,
+    month: month.value,
+    commitment: commitment.value,
+    available: onlyAvailable.value ? 'true' : '',
+    organization: organization.value,
+  }
+  return Object.fromEntries(Object.entries(all).filter(([, value]) => value))
+})
 
-// Mostram-se 12 de cada vez. Pede-se sempre mais uma: se vier, há mais para carregar.
+// Mostram-se 12 de cada vez. Pede-se sempre mais uma (limit=13): se vier, há mais para carregar.
 const PAGE_SIZE = 12
 
+// Pedidos pelo navegador directamente à API (ver usePublicApi)
+const api = usePublicApi()
 const [{ data: firstPage, status, error }, { data: facets }] = await Promise.all([
-  useFetch<Opportunity[]>('/api/opportunities', { query: computed(() => ({ ...filters.value, limit: PAGE_SIZE + 1 })) }),
-  useFetch<OpportunityFacets>('/api/facets'),
+  useFetch<Opportunity[]>('/opportunities', {
+    ...api.options,
+    query: computed(() => ({ ...filters.value, limit: PAGE_SIZE + 1 })),
+  }),
+  useFetch<OpportunityFacets>('/facets', api.options),
 ])
+// No primeiro carregamento, a lista ainda não chegou: "A carregar…" em vez de "Nenhuma oportunidade"
+const loadingFirst = computed(() => !firstPage.value && !error.value)
 
 // As páginas seguintes, pedidas com "Mostrar mais". Mudar um filtro recomeça a lista.
 const nextPages = ref<Opportunity[]>([])
@@ -81,7 +91,7 @@ async function loadMore() {
   loadingMore.value = true
   moreError.value = ''
   try {
-    const page = await $fetch<Opportunity[]>('/api/opportunities', {
+    const page = await api.fetch<Opportunity[]>('/opportunities', {
       query: { ...filters.value, limit: PAGE_SIZE + 1, offset: count.value },
     })
     // Um filtro mudou entretanto: esta página já não pertence à lista
@@ -239,6 +249,11 @@ function clearFilters() {
               :style="{ '--i': i % PAGE_SIZE }"
             />
           </TransitionGroup>
+
+          <div v-else-if="loadingFirst" key="loading" class="empty empty--loading" aria-live="polite">
+            <span class="empty__icon"><AppIcon name="search" :size="28" /></span>
+            <p class="muted">A carregar as oportunidades…</p>
+          </div>
 
           <div v-else key="empty" class="empty">
             <span class="empty__icon"><AppIcon name="search" :size="28" /></span>
@@ -509,6 +524,20 @@ function clearFilters() {
 
 .empty h2 {
   font-size: var(--text-xl);
+}
+
+/* Enquanto a lista chega: o mesmo bloco, sem moldura, a pulsar devagar */
+.empty--loading {
+  border-color: transparent;
+}
+
+.empty--loading .empty__icon {
+  animation: kc-loading-pulse 1.2s var(--ease) infinite alternate;
+}
+
+@keyframes kc-loading-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
 }
 
 .empty__icon {

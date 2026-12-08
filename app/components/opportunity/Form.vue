@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { CategorySlug, Commitment, OpportunityInput } from '#shared/types'
+import type { CategorySlug, Commitment, OpportunityImage, OpportunityInput } from '#shared/types'
+import type { PreparedImage } from '~/utils/image'
 
 // <OpportunityForm submit-label="Publicar" :loading="saving" :errors="fieldErrors" @submit="save" />
 // Publicar e editar uma oportunidade. Valida com as mesmas regras da API (secção 5 das regras
@@ -8,13 +9,15 @@ const props = withDefaults(
   defineProps<{
     submitLabel: string
     initial?: OpportunityInput
+    /** Na edição: a galeria que a oportunidade já tem. */
+    images?: OpportunityImage[]
     /** Vagas já ocupadas: na edição, `spots` não pode descer abaixo disto (RN-23). */
     spotsTaken?: number
     loading?: boolean
     errors?: Record<string, string>
     formError?: string
   }>(),
-  { initial: undefined, spotsTaken: 0, errors: () => ({}), formError: '' },
+  { initial: undefined, images: () => [], spotsTaken: 0, errors: () => ({}), formError: '' },
 )
 const emit = defineEmits<{ submit: [data: OpportunityInput]; cancel: [] }>()
 
@@ -41,6 +44,94 @@ const errorOf = (field: string) => props.errors[field] || local[field] || ''
 const { categories, provinces } = useCatalog()
 const categoryOptions = computed(() => categories.value.map((c) => ({ value: c.slug, label: c.label })))
 const provinceOptions = computed(() => provinces.value.map((p) => ({ value: p, label: p })))
+
+// Galeria (opcional): até 5 imagens, por ordem, e a primeira é a capa (a dos cartões). Cada imagem
+// nova é preparada no navegador (reduzida, em WebP) e enviada em base64 (utils/image.ts); as que a
+// oportunidade já tem vão pelo id.
+interface GalleryItem {
+  /** Chave estável para o v-for */
+  key: string
+  /** O data URL, para mostrar; nas novas, é também o que se envia */
+  src: string
+  /** Uma imagem que a oportunidade já tem: no PATCH, mantém-se pelo id */
+  id?: string
+  /** Uma imagem nova, preparada no navegador */
+  prepared?: PreparedImage
+}
+
+const imageInput = ref<HTMLInputElement>()
+const gallery = ref<GalleryItem[]>(props.images.map((image) => ({ key: image.id, src: image.dataUrl, id: image.id })))
+const slotsLeft = computed(() => MAX_IMAGES - gallery.value.length)
+const preparingImage = ref(false)
+const draggingImage = ref(false)
+const imageProblem = ref('')
+let nextKey = 0
+
+const imageError = computed(() => imageProblem.value || props.errors.images || '')
+const removedCount = computed(() => props.images.filter((image) => !gallery.value.some((item) => item.id === image.id)).length)
+const imageHint = computed(() => {
+  const removed = removedCount.value
+    ? `${removedCount.value === 1 ? 'A imagem que removeste é apagada' : 'As imagens que removeste são apagadas'} quando guardares. `
+    : ''
+  if (!slotsLeft.value) return `${removed}Já tens ${MAX_IMAGES} imagens, o máximo: remove uma para juntar outra.`
+  return `${removed}Até ${MAX_IMAGES} imagens, JPEG, PNG ou WebP. A primeira é a capa, a que aparece nos cartões: muda a ordem com as setas. Cada uma é reduzida a 1600 px, convertida em WebP e enviada em base64. Sem imagens, o cartão mostra uma fotografia da causa.`
+})
+
+async function addImages(files: FileList | null | undefined) {
+  const chosen = Array.from(files ?? [])
+  if (!chosen.length || preparingImage.value) return
+  imageProblem.value = ''
+  const room = slotsLeft.value
+  if (chosen.length > room) {
+    imageProblem.value = room
+      ? `Só cabem mais ${room} ${room === 1 ? 'imagem' : 'imagens'} (o máximo é ${MAX_IMAGES}): ficaram de fora ${chosen.length - room}.`
+      : `Já tens ${MAX_IMAGES} imagens, o máximo: remove uma para juntar outra.`
+  }
+  preparingImage.value = true
+  try {
+    // Uma de cada vez: cada imagem aberta ocupa muita memória num telemóvel
+    for (const file of chosen.slice(0, room)) {
+      try {
+        const prepared = await prepareImage(file)
+        gallery.value.push({ key: `nova-${nextKey++}`, src: prepared.dataUrl, prepared })
+      } catch (err) {
+        imageProblem.value = `${file.name}: ${err instanceof ImageError ? err.message : 'não foi possível preparar a imagem.'}`
+      }
+    }
+  } finally {
+    preparingImage.value = false
+    // Para se poder escolher outra vez o mesmo ficheiro
+    if (imageInput.value) imageInput.value.value = ''
+  }
+}
+
+function onImageDrop(event: DragEvent) {
+  draggingImage.value = false
+  void addImages(event.dataTransfer?.files)
+}
+
+function moveImage(index: number, step: -1 | 1) {
+  const target = index + step
+  const items = gallery.value
+  if (target < 0 || target >= items.length) return
+  ;[items[index], items[target]] = [items[target]!, items[index]!]
+}
+
+function removeImage(index: number) {
+  gallery.value.splice(index, 1)
+  imageProblem.value = ''
+}
+
+/**
+ * O que vai em `images`: a galeria por ordem, com os ids das que ficam e o base64 das novas. Sem
+ * mudanças, nada: ao publicar, a galeria fica vazia; no PATCH, fica tudo como estava.
+ */
+function imagesChange(): Pick<OpportunityInput, 'images'> {
+  const items = gallery.value.map((item) => item.id ?? item.src)
+  const before = props.images.map((image) => image.id)
+  if (items.length === before.length && items.every((item, i) => item === before[i])) return {}
+  return { images: items }
+}
 
 const requirementList = computed(() =>
   form.requirements
@@ -86,7 +177,7 @@ function validate() {
 }
 
 function onSubmit() {
-  if (!validate()) return
+  if (!validate() || preparingImage.value) return
   emit('submit', {
     title: form.title.trim(),
     summary: form.summary.trim(),
@@ -99,6 +190,7 @@ function onSubmit() {
     commitment: form.commitment,
     spots: Number(form.spots),
     requirements: requirementList.value,
+    ...imagesChange(),
   })
 }
 </script>
@@ -124,6 +216,88 @@ function onSubmit() {
       hint="O que vai acontecer, o que os voluntários vão fazer e o que oferecem."
       :error="errorOf('description')"
     />
+
+    <div class="opp-image">
+      <span id="opp-image-label" class="opp-image__label">Imagens (opcional, até {{ MAX_IMAGES }})</span>
+      <!-- O input fica escondido mas focável: o rótulo abaixo é a área de escolher e largar -->
+      <input
+        id="opp-image-input"
+        ref="imageInput"
+        type="file"
+        multiple
+        :accept="IMAGE_ACCEPT"
+        class="sr-only opp-image__input"
+        aria-labelledby="opp-image-label"
+        aria-describedby="opp-image-desc"
+        :disabled="preparingImage || !slotsLeft"
+        @change="addImages(($event.target as HTMLInputElement).files)"
+      />
+
+      <!-- A galeria, por ordem: a primeira é a capa -->
+      <TransitionGroup v-if="gallery.length" tag="ol" name="opp-gallery" class="opp-gallery" aria-label="Imagens escolhidas, por ordem">
+        <li v-for="(item, index) in gallery" :key="item.key" class="opp-gallery__item">
+          <img :src="item.src" :alt="index === 0 ? 'Capa' : `${index + 1}.ª da galeria`" class="opp-gallery__img" />
+          <span v-if="index === 0" class="opp-gallery__cover">Capa</span>
+          <span v-if="item.prepared" class="opp-gallery__meta" :title="`${item.prepared.width} × ${item.prepared.height} px`">
+            Nova · {{ formatBytes(item.prepared.bytes) }}
+          </span>
+          <div class="opp-gallery__actions">
+            <button
+              type="button"
+              class="opp-gallery__btn"
+              :disabled="index === 0 || preparingImage"
+              :aria-label="index === 1 ? 'Tornar a imagem 2 a capa' : `Passar a imagem ${index + 1} para trás`"
+              :title="index === 1 ? 'Tornar capa' : 'Para trás'"
+              @click="moveImage(index, -1)"
+            >
+              <AppIcon name="arrow-left" :size="16" />
+            </button>
+            <button
+              type="button"
+              class="opp-gallery__btn"
+              :disabled="index === gallery.length - 1 || preparingImage"
+              :aria-label="`Passar a imagem ${index + 1} para a frente`"
+              title="Para a frente"
+              @click="moveImage(index, 1)"
+            >
+              <AppIcon name="arrow-right" :size="16" />
+            </button>
+            <button
+              type="button"
+              class="opp-gallery__btn opp-gallery__btn--remove"
+              :disabled="preparingImage"
+              :aria-label="`Remover a imagem ${index + 1}`"
+              title="Remover"
+              @click="removeImage(index)"
+            >
+              <AppIcon name="x" :size="16" />
+            </button>
+          </div>
+        </li>
+      </TransitionGroup>
+
+      <label
+        v-if="slotsLeft > 0"
+        for="opp-image-input"
+        class="opp-image__drop"
+        :class="{ 'is-dragging': draggingImage, 'is-busy': preparingImage, 'is-compact': gallery.length }"
+        @dragover.prevent="draggingImage = true"
+        @dragleave="draggingImage = false"
+        @drop.prevent="onImageDrop"
+      >
+        <span class="opp-image__icon"><AppIcon name="image" :size="24" /></span>
+        <strong aria-live="polite">
+          {{ preparingImage ? 'A preparar as imagens…' : gallery.length ? 'Juntar mais imagens' : 'Escolher imagens' }}
+        </strong>
+        <span class="muted">
+          ou arrasta-as para aqui · {{ gallery.length ? `cabem mais ${slotsLeft}` : `até ${MAX_IMAGES}` }}
+        </span>
+      </label>
+
+      <p id="opp-image-desc" class="opp-image__hint" :class="{ 'opp-form__error': imageError }" :role="imageError ? 'alert' : undefined">
+        {{ imageError || imageHint }}
+      </p>
+    </div>
 
     <div class="opp-form__row">
       <div class="opp-form__field">
@@ -190,7 +364,9 @@ function onSubmit() {
     <p v-if="formError" class="opp-form__form-error" role="alert">{{ formError }}</p>
 
     <div class="opp-form__actions">
-      <BaseButton type="submit" variant="primary" size="lg" :loading="loading">{{ submitLabel }}</BaseButton>
+      <BaseButton type="submit" variant="primary" size="lg" :loading="loading" :disabled="preparingImage">
+        {{ submitLabel }}
+      </BaseButton>
       <BaseButton variant="ghost" size="lg" @click="emit('cancel')">Cancelar</BaseButton>
     </div>
   </form>
@@ -267,5 +443,188 @@ function onSubmit() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+
+.opp-image {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.opp-image__label {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.opp-image__drop {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-6) var(--space-4);
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--kc-cream);
+  font-size: var(--text-sm);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--dur-base) var(--ease), background var(--dur-base) var(--ease);
+}
+
+.opp-image__drop:hover,
+.opp-image__drop.is-dragging {
+  border-color: var(--kc-forest);
+  background: var(--kc-mint);
+}
+
+.opp-image__drop.is-busy {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+/* O input está escondido: o foco do teclado aparece na área de escolher */
+.opp-image__input:focus-visible ~ .opp-image__drop {
+  outline: 2px solid var(--kc-forest);
+  outline-offset: 2px;
+}
+
+.opp-image__icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--kc-mint);
+  color: var(--kc-forest);
+}
+
+.opp-image__drop.is-compact {
+  padding: var(--space-4);
+}
+
+.opp-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.opp-gallery__item {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--kc-mint);
+}
+
+/* A capa ocupa um quadrado de 2 × 2: é a imagem que aparece nos cartões */
+.opp-gallery__item:first-child {
+  grid-column: span 2;
+  grid-row: span 2;
+  outline: 2px solid var(--kc-forest);
+  outline-offset: -2px;
+}
+
+.opp-gallery__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.opp-gallery__cover,
+.opp-gallery__meta {
+  position: absolute;
+  top: var(--space-2);
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.opp-gallery__cover {
+  left: var(--space-2);
+  background: var(--kc-forest);
+  color: var(--kc-white);
+}
+
+.opp-gallery__meta {
+  right: var(--space-2);
+  background: rgb(0 0 0 / 0.6);
+  color: var(--kc-white);
+}
+
+.opp-gallery__actions {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  display: flex;
+  gap: var(--space-1);
+}
+
+.opp-gallery__btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--kc-white);
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease), scale var(--dur-fast) var(--ease);
+}
+
+.opp-gallery__btn:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.85);
+}
+
+.opp-gallery__btn--remove:hover:not(:disabled) {
+  background: var(--color-danger);
+}
+
+.opp-gallery__btn:active:not(:disabled) {
+  scale: 0.92;
+}
+
+.opp-gallery__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.opp-gallery__btn:focus-visible {
+  outline: 2px solid var(--kc-white);
+  outline-offset: 1px;
+}
+
+/* Ao mudar a ordem, as imagens deslizam para o lugar novo */
+.opp-gallery-move {
+  transition: transform 0.3s var(--ease-out);
+}
+
+.opp-gallery-enter-active {
+  transition: opacity 0.3s var(--ease-out), scale 0.3s var(--ease-out);
+}
+
+.opp-gallery-enter-from {
+  opacity: 0;
+  scale: 0.92;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opp-gallery-move,
+  .opp-gallery-enter-active {
+    transition: none;
+  }
+}
+
+.opp-image__hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.opp-image__hint.opp-form__error {
+  color: var(--color-danger);
 }
 </style>

@@ -7,13 +7,16 @@ export default defineNuxtConfig({
 
   // Valores por omissão; em produção mudam-se com variáveis de ambiente (ver .env.example).
   runtimeConfig: {
-    // O baseUrl da API (kamba-connect-api). O servidor do Nuxt encaminha /api/<rota> para
-    // <baseUrl>/<rota>: /api/auth/login → http://localhost:3001/api/auth/login. Sem o /api no fim
-    // (http://localhost:3001), acrescenta-o: todas as rotas da API estão em /api.
+    // O baseUrl da API (kamba-connect-api) para o servidor do Nuxt: a sessão, o painel e as
+    // candidaturas. Encaminha /api/<rota> para <baseUrl>/<rota>: /api/auth/login →
+    // http://localhost:3001/api/auth/login. Sem o /api no fim (http://localhost:3001), acrescenta-o.
     apiBase: 'http://localhost:3001/api', // NUXT_API_BASE
     // Cookies da sessão só por HTTPS. Desligado em desenvolvimento ($development, abaixo).
     sessionCookieSecure: true, // NUXT_SESSION_COOKIE_SECURE
     public: {
+      // O baseUrl da API para o navegador: os dados públicos (oportunidades, facetas, números,
+      // causas, províncias) são pedidos directamente aqui. A API tem de ter a origem do site em CORS_ORIGINS.
+      apiBase: 'http://localhost:3001/api', // NUXT_PUBLIC_API_BASE
       // Mostra as contas de demonstração (da seed da API) na página de entrada
       showDemoAccounts: true, // NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS
     },

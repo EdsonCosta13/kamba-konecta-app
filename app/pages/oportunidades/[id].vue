@@ -4,34 +4,56 @@ import type { MyApplication, Opportunity } from '#shared/types'
 const route = useRoute()
 const { user, isLoggedIn, isVolunteer, sessionExpired } = useAuth()
 const { getCategory } = useCatalog()
+const api = usePublicApi()
 
-const [{ data: opportunity, error, refresh: refreshOpportunity }, { data: myApplications }] = await Promise.all([
-  useFetch<Opportunity>(`/api/opportunities/${route.params.id}`),
-  // O voluntário vê aqui o estado da sua candidatura a esta oportunidade
-  useFetch<MyApplication[]>('/api/me/applications', { immediate: isVolunteer.value, default: () => [] }),
+const [
+  { data: opportunity, error, refresh: refreshOpportunity },
+  { data: myApplications, refresh: refreshMyApplications },
+] = await Promise.all([
+  // Pedida pelo navegador directamente à API (ver usePublicApi)
+  useFetch<Opportunity>(`/opportunities/${route.params.id}`, api.options),
+  // O voluntário vê aqui o estado da sua candidatura a esta oportunidade. As canceladas não
+  // contam: depois de cancelar, pode candidatar-se outra vez (RN-36).
+  useFetch<MyApplication[]>('/api/me/applications', {
+    query: { status: 'pendente,confirmada,recusada,concluida' },
+    immediate: isVolunteer.value,
+    default: () => [],
+  }),
 ])
 
-if (error.value || !opportunity.value) throw pageError(error.value, 'Oportunidade não encontrada')
+// Ao navegar no site, a página espera pela oportunidade: um erro (404, API parada) mostra logo a
+// página de erro. No primeiro carregamento, a oportunidade chega depois de a página aparecer.
+if (error.value) throw pageError(error.value, 'Oportunidade não encontrada')
+watch(error, (value) => {
+  if (value) showError(pageError(value, 'Oportunidade não encontrada'))
+})
 
+// Só se lê dentro do v-if="opportunity" do template
 const opp = computed(() => opportunity.value!)
 const category = computed(() => getCategory(opp.value.category))
 const tone = computed(() => categoryTone(opp.value.category))
 const left = computed(() => spotsLeft(opp.value.spots, opp.value.spotsTaken))
 const filled = computed(() => Math.round((opp.value.spotsTaken / opp.value.spots) * 100))
-const photo = computed(() => categoryPhoto(opp.value.category))
 
 // Ao voltar à lista, o cabeçalho encolhe até ao cartão desta oportunidade.
-useActiveOpportunity().value = opp.value.id
+const activeOpportunity = useActiveOpportunity()
+watch(
+  opportunity,
+  (value) => {
+    if (value) activeOpportunity.value = value.id
+  },
+  { immediate: true },
+)
 
 useSeoMeta({
-  title: () => opp.value.title,
-  description: () => opp.value.summary,
-  ogDescription: () => opp.value.summary,
+  title: () => opportunity.value?.title ?? 'Oportunidade',
+  description: () => opportunity.value?.summary,
+  ogDescription: () => opportunity.value?.summary,
 })
 
 // A candidatura activa desta conta (só há uma que não esteja cancelada, RN-36)
 const application = computed(() =>
-  myApplications.value?.find((a) => a.opportunity.id === opp.value.id && a.status !== 'cancelada'),
+  myApplications.value?.find((a) => a.opportunity.id === opportunity.value?.id && a.status !== 'cancelada'),
 )
 const isOwner = computed(() => !!user.value?.organization && user.value.organization.id === opp.value.organization.id)
 
@@ -89,17 +111,18 @@ async function cancel() {
 
 async function showActionError(err: unknown) {
   if (apiStatus(err) === 401) return sessionExpired()
-  // 409: vagas esgotadas, já decorreu, já te candidataste… As vagas podem ter mudado entretanto.
+  // 409: vagas esgotadas, já decorreu, já te candidataste, não é possível cancelar… As vagas ou a
+  // candidatura mudaram entretanto (noutro separador, ou a organização concluiu-a): mostra-se o estado actual.
   actionError.value = apiErrorMessage(err)
-  if (apiStatus(err) === 409) await refreshOpportunity()
+  if (apiStatus(err) === 409) await Promise.all([refreshOpportunity(), isVolunteer.value && refreshMyApplications()])
 }
 </script>
 
 <template>
-  <div>
+  <div v-if="opportunity">
     <section class="detail-head" :class="`detail-head--${tone}`">
-      <!-- A mesma fotografia do cartão: na transição, a imagem do cartão cresce até aqui -->
-      <MediaPhoto :photo="photo" loading="eager" sizes="100vw" class="detail-head__photo" />
+      <!-- A mesma imagem do cartão: na transição, a imagem do cartão cresce até aqui -->
+      <OpportunityPhoto :opportunity="opp" loading="eager" sizes="100vw" class="detail-head__photo" />
       <div class="container">
         <NuxtLink to="/oportunidades" class="detail-head__back">
           <AppIcon name="arrow-left" :size="16" /> Todas as oportunidades
@@ -121,6 +144,12 @@ async function showActionError(err: unknown) {
           <h2>Sobre a oportunidade</h2>
           <p class="detail__lead">{{ opp.summary }}</p>
           <p>{{ opp.description }}</p>
+        </section>
+
+        <!-- Todas as imagens que a organização enviou (a primeira é a capa, a do cabeçalho) -->
+        <section v-if="opp.images.length">
+          <h2>Fotografias</h2>
+          <OpportunityGallery :images="opp.images" :title="opp.title" />
         </section>
 
         <section v-if="opp.requirements.length">
@@ -245,6 +274,18 @@ async function showActionError(err: unknown) {
       </aside>
     </div>
   </div>
+
+  <!-- Primeiro carregamento: a página aparece logo e a oportunidade chega da API a seguir -->
+  <div v-else>
+    <section class="detail-head">
+      <div class="container">
+        <NuxtLink to="/oportunidades" class="detail-head__back">
+          <AppIcon name="arrow-left" :size="16" /> Todas as oportunidades
+        </NuxtLink>
+        <p class="detail-head__loading" aria-live="polite">A carregar a oportunidade…</p>
+      </div>
+    </section>
+  </div>
 </template>
 
 <style scoped>
@@ -263,6 +304,17 @@ async function showActionError(err: unknown) {
 .detail-head--primary { --tone: var(--kc-forest); }
 .detail-head--secondary { --tone: var(--kc-teal-dark); }
 .detail-head--accent { --tone: #8a5a12; }
+
+.detail-head__loading {
+  margin: var(--space-5) 0 0;
+  font-size: 1.25rem;
+  animation: kc-detail-loading 1.2s var(--ease) infinite alternate;
+}
+
+@keyframes kc-detail-loading {
+  from { opacity: 0.45; }
+  to { opacity: 0.9; }
+}
 
 .detail-head__photo {
   position: absolute;

@@ -11,10 +11,12 @@ useSeoMeta({
   ogDescription: brand.description,
 })
 
+// Pedidos pelo navegador directamente à API (ver usePublicApi)
+const api = usePublicApi()
 const [{ data: featured }, { data: stats }, { data: facets }] = await Promise.all([
-  useFetch<Opportunity[]>('/api/opportunities', { query: { limit: 6 } }),
-  useFetch<PlatformStats>('/api/stats'),
-  useFetch<OpportunityFacets>('/api/facets'),
+  useFetch<Opportunity[]>('/opportunities', { ...api.options, query: { limit: 6 } }),
+  useFetch<PlatformStats>('/stats', api.options),
+  useFetch<OpportunityFacets>('/facets', api.options),
 ])
 
 /* ---------- HERO ----------
@@ -142,6 +144,9 @@ function scrollFeatured(direction: 1 | -1) {
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   el.scrollBy({ left: direction * el.clientWidth, behavior: reduce ? 'auto' : 'smooth' })
 }
+
+// Os destaques chegam depois de a página aparecer: as setas recalculam-se quando os cartões entram
+watch(featured, () => nextTick(updateArrows))
 
 onMounted(() => {
   updateArrows()

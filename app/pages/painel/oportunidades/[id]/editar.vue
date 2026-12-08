@@ -16,6 +16,7 @@ if (error.value || !opportunity.value || opportunity.value.organization.id !== u
 
 const opp = opportunity.value
 useSeoMeta({ title: `Editar: ${opp.title}` })
+// O formulário mostra a galeria actual e só envia `images` se ela mudar
 
 const initial: OpportunityInput = {
   title: opp.title,
@@ -76,6 +77,7 @@ async function save(data: OpportunityInput) {
       <OpportunityForm
         submit-label="Guardar alterações"
         :initial="initial"
+        :images="opp.images"
         :spots-taken="opp.spotsTaken"
         :loading="saving"
         :errors="fieldErrors"

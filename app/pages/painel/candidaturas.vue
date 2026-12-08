@@ -7,7 +7,9 @@ useSeoMeta({ title: 'As minhas candidaturas' })
 
 const { sessionExpired } = useAuth()
 
-const { data: applications, error } = await useFetch<MyApplication[]>('/api/me/applications', { default: () => [] })
+const { data: applications, error, refresh } = await useFetch<MyApplication[]>('/api/me/applications', {
+  default: () => [],
+})
 if (apiStatus(error.value) === 401) await sessionExpired()
 
 type Filter = 'activas' | 'concluidas' | 'todas'
@@ -39,7 +41,9 @@ async function cancel(application: MyApplication) {
     applications.value = (applications.value ?? []).map((a) => (a.id === updated.id ? updated : a))
   } catch (err) {
     if (apiStatus(err) === 401) return sessionExpired()
+    // 409 "Não é possível cancelar: a candidatura está concluída": a organização mudou-a entretanto
     actionError.value = apiErrorMessage(err)
+    if (apiStatus(err) === 409) await refresh()
   } finally {
     busy.value = null
   }

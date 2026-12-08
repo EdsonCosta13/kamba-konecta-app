@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
 import type { User } from '#shared/types'
+import { apiBaseUrl } from '#shared/utils/api-base'
 
 // Ligação à API (kamba-connect-api). O navegador fala só com o Nuxt, em /api/**; o servidor do
 // Nuxt encaminha cada pedido para a API e guarda os tokens da sessão em cookies httpOnly: o
@@ -28,7 +29,8 @@ interface ApiReply {
   status: number
   statusText: string
   headers: Record<string, string>
-  body: string
+  /** Texto (JSON); bytes nas respostas binárias */
+  body: string | Uint8Array
 }
 
 export class ApiFailureError extends Error {
@@ -37,8 +39,19 @@ export class ApiFailureError extends Error {
   }
 }
 
-// Cabeçalhos da resposta da API que seguem para o navegador
-const FORWARDED_RESPONSE_HEADERS = ['content-type', 'retry-after', 'www-authenticate', 'cache-control']
+// Cabeçalhos da resposta da API que seguem para o navegador. Os X-RateLimit-* mostram, no
+// DevTools, quantos pedidos ainda restam neste minuto (e que a resposta veio da API).
+const FORWARDED_RESPONSE_HEADERS = [
+  'content-type',
+  'retry-after',
+  'www-authenticate',
+  'cache-control',
+  'etag',
+  'x-content-type-options',
+  'x-ratelimit-limit',
+  'x-ratelimit-remaining',
+  'x-ratelimit-reset',
+]
 
 /**
  * O caminho de um pedido do navegador na API: /api/auth/me → /auth/me, relativo ao baseUrl.
@@ -46,16 +59,6 @@ const FORWARDED_RESPONSE_HEADERS = ['content-type', 'retry-after', 'www-authenti
  */
 export function apiPathOf(browserPath: string) {
   return browserPath.replace(/^\/api(?=[/?]|$)/, '')
-}
-
-/**
- * O baseUrl da API, sempre com o prefixo /api. NUXT_API_BASE pode trazê-lo ou não
- * (http://localhost:3001/api ou http://localhost:3001): todas as rotas da API estão em /api.
- */
-export function apiBaseUrl(apiBase: unknown) {
-  let base = String(apiBase)
-  while (base.endsWith('/')) base = base.slice(0, -1)
-  return base.endsWith('/api') ? base : `${base}/api`
 }
 
 /**
@@ -77,15 +80,22 @@ export async function callApi(
     if (value) headers.set(name, value)
   }
 
+  const method = init.method ?? 'GET'
+  const url = `${apiBaseUrl(apiBase)}${path}`
+  const started = Date.now()
   try {
-    return await fetch(`${apiBaseUrl(apiBase)}${path}`, {
-      method: init.method ?? 'GET',
+    const response = await fetch(url, {
+      method,
       headers,
       body: init.body,
       redirect: 'manual',
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     })
+    // Em desenvolvimento, o terminal do `nuxt dev` mostra cada pedido à API (sem corpos nem tokens)
+    if (import.meta.dev) console.info(`[api] ${method} ${url} → ${response.status} (${Date.now() - started} ms)`)
+    return response
   } catch {
+    if (import.meta.dev) console.warn(`[api] ${method} ${url} → sem resposta (${Date.now() - started} ms)`)
     throw createError({
       statusCode: 502,
       statusMessage: 'Bad Gateway',
@@ -112,7 +122,10 @@ async function readReply(response: Response): Promise<ApiReply> {
     const value = response.headers.get(name)
     if (value) headers[name] = value
   }
-  return { status: response.status, statusText: response.statusText, headers, body: await response.text() }
+  // Uma resposta binária lida como texto ficaria estragada: os bytes seguem como vieram
+  const textual = /^(?:application\/(?:[\w.+-]*\+)?json|text\/)/i.test(headers['content-type'] ?? 'text/')
+  const body = textual ? await response.text() : new Uint8Array(await response.arrayBuffer())
+  return { status: response.status, statusText: response.statusText, headers, body }
 }
 
 /**

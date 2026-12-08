@@ -41,10 +41,29 @@ export interface Opportunity {
   spots: number
   spotsTaken: number
   requirements: string[]
+  /**
+   * A galeria (0 a 5 imagens), por ordem: a primeira é a capa, a dos cartões. Vazia, o site
+   * mostra a fotografia da causa.
+   */
+  images: OpportunityImage[]
+}
+
+/** Uma imagem da galeria de uma oportunidade, como a API a devolve. */
+export interface OpportunityImage {
+  /** UUID: no PATCH, mantém esta imagem na galeria */
+  id: string
+  /** `data:image/webp;base64,…`, pronto para `<img src>` */
+  dataUrl: string
 }
 
 /** Os campos que uma organização envia ao publicar ou editar uma oportunidade. */
-export type OpportunityInput = Omit<Opportunity, 'id' | 'organization' | 'spotsTaken'>
+export type OpportunityInput = Omit<Opportunity, 'id' | 'organization' | 'spotsTaken' | 'images'> & {
+  /**
+   * A galeria, por ordem (a primeira é a capa): imagens novas em base64 (data URL) e, no PATCH,
+   * os ids das que ficam. No PATCH, as que faltarem são apagadas; ausente, fica tudo como estava.
+   */
+  images?: string[]
+}
 
 /** Quantas oportunidades há em cada província, causa e mês (pesquisa e mosaico da página inicial). */
 export interface OpportunityFacets {

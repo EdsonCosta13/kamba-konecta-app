@@ -27,21 +27,39 @@ Os valores por omissão servem para desenvolvimento. Em produção, definem-se c
 
 | Variável | Por omissão | Descrição |
 | --- | --- | --- |
-| `NUXT_API_BASE` | `http://localhost:3001/api` | O `{{baseUrl}}` da API. O servidor do Nuxt encaminha `/api/<rota>` para `<baseUrl>/<rota>`. Sem o `/api` no fim (`http://localhost:3001`), acrescenta-o |
+| `NUXT_API_BASE` | `http://localhost:3001/api` | O `{{baseUrl}}` da API, visto pelo servidor do Nuxt. Encaminha `/api/<rota>` para `<baseUrl>/<rota>`. Sem o `/api` no fim (`http://localhost:3001`), acrescenta-o |
+| `NUXT_PUBLIC_API_BASE` | `http://localhost:3001/api` | O mesmo `{{baseUrl}}`, visto pelo navegador: os dados públicos são pedidos a este endereço. A API tem de aceitar a origem do site em `CORS_ORIGINS` |
 | `NUXT_SESSION_COOKIE_SECURE` | `true` (`false` no `npm run dev`) | Cookies da sessão só por HTTPS. `false` para servir o build por `http://` fora de `localhost`. Definida no `.env`, vale também no `npm run dev` |
 | `NUXT_PUBLIC_SHOW_DEMO_ACCOUNTS` | `true` | Mostra as contas de demonstração na página Entrar |
 
 ### Ligação à API
 
-O navegador fala só com o Nuxt. Os pedidos a `/api/**` chegam ao servidor do Nuxt, que os encaminha para a API com o mesmo caminho a partir do `{{baseUrl}}` (`/api/auth/me` → `http://localhost:3001/api/auth/me`), a mesma query e o mesmo corpo, e devolve a resposta tal como vem (incluindo os erros, `{ statusCode, message, error }`). Por isso os caminhos e as formas das respostas são os do contrato da API (secção 8 das regras de negócio).
-- **Catálogo.** As causas e as províncias vêm de `GET /api/categories` e `/api/provinces`, carregadas uma vez no SSR (`app/plugins/catalog.ts`, `useCatalog()`) e enviadas ao navegador no payload.
+Há dois caminhos, conforme os dados precisam ou não de sessão. Os caminhos e as formas das respostas são sempre os do contrato da API (secção 8 das regras de negócio), incluindo os erros (`{ statusCode, message, error }`).
+
+**Dados públicos: o navegador pede-os directamente à API** (`usePublicApi()`, em `NUXT_PUBLIC_API_BASE`), sem cookies:
+
+| Página | Pedidos |
+| --- | --- |
+| `/` | `GET /opportunities?limit=6`, `/stats`, `/facets` |
+| `/oportunidades` | `GET /opportunities?…&limit=13` (e `&offset=` em "Mostrar mais"), `/facets` |
+| `/oportunidades/:id` | `GET /opportunities/:id` |
+| todas, uma vez por visita | `GET /categories`, `/provinces` (`app/plugins/catalog.ts`) |
+
+- **No DevTools** (separador Network, filtro Fetch/XHR) vêem-se estes pedidos a `http://localhost:3001/api/…`, com os cabeçalhos `X-RateLimit-*` da API. O limite de 100 pedidos por minuto conta por navegador.
+- Estas páginas não têm os dados no HTML do servidor: aparecem primeiro com "A carregar…" e enchem quando a API responde. Ao navegar dentro do site, a página nova só aparece com os dados.
+- A API tem de aceitar a origem do site no CORS: `CORS_ORIGINS=http://localhost:3000` no `.env` da API (em produção, o domínio do site). Abrir o site em `http://127.0.0.1:3000` não funciona com esse valor: o navegador bloqueia as respostas.
+- Com a API parada, as páginas mostram "Não foi possível ligar ao servidor da Kamba Konecta" (lista) ou a página de erro (detalhe).
+
+**Sessão, painel e candidaturas: o navegador fala com o Nuxt.** Os pedidos a `/api/**` chegam ao servidor do Nuxt, que os encaminha para a API (`NUXT_API_BASE`) com o mesmo caminho a partir do `{{baseUrl}}` (`/api/auth/me` → `http://localhost:3001/api/auth/me`), a mesma query e o mesmo corpo, e devolve a resposta tal como vem. No DevTools aparecem em `http://localhost:3000/api/…`; as páginas do painel são renderizadas no servidor e chegam já com os dados (incluindo as causas e as províncias, no payload). Em desenvolvimento, o terminal do `npm run dev` mostra cada pedido que o Nuxt faz à API: `[api] GET http://localhost:3001/api/me/stats → 200 (12 ms)`.
 
 - **Sessão.** `POST /api/auth/login` e `/api/auth/register` guardam o access token e o refresh token em cookies `httpOnly` e `SameSite=Lax` (`kc_access`, `kc_refresh`), e devolvem ao navegador só `{ user }`: o JavaScript da página nunca vê os tokens. Em cada pedido, o servidor do Nuxt junta o cabeçalho `Authorization: Bearer …`.
 - **Renovação.** Quando o access token expira (15 minutos), o servidor do Nuxt troca o refresh token por um par novo e actualiza os cookies, antes de encaminhar o pedido ou de renderizar a página. Os pedidos simultâneos com o mesmo refresh token partilham uma só renovação: a API termina a sessão inteira se um refresh token for usado duas vezes (RN-07). Com várias instâncias do Nuxt, o balanceador tem de enviar cada navegador sempre para a mesma.
 - **`POST /api/auth/logout`** termina a sessão na API e apaga os cookies. `/api/auth/refresh` não está disponível para o navegador.
-- **IP do visitante.** O Nuxt envia-o à API em `X-Forwarded-For`, para os limites de pedidos (10 por minuto no login) contarem por pessoa e não pelo servidor do Nuxt. A API precisa de `TRUST_PROXY=1`.
+- **IP do visitante.** O Nuxt envia-o à API em `X-Forwarded-For`, para os limites de pedidos (10 por minuto no login) contarem por pessoa e não pelo servidor do Nuxt. A API precisa de `TRUST_PROXY=1`. Como o navegador também chega à API directamente, em produção a API deve ficar atrás de um proxy que substitua o `X-Forwarded-For` (senão quem a chama directamente pode inventar o IP e fugir aos limites).
 
-O código está em `server/` (o encaminhamento) e em `app/composables/useAuth.ts` (a conta com sessão, carregada no SSR por `app/plugins/auth.ts`).
+**Imagens das oportunidades (galeria).** No formulário de publicar e de editar, a organização escolhe (ou arrasta) até 5 imagens, muda a ordem com as setas e remove as que não quer; a primeira é a capa. O navegador reduz cada uma a 1600 px no lado maior, grava-a em WebP (JPEG nos navegadores sem WebP), o que também lhe tira os metadados EXIF como a localização, e converte-a em base64: um data URL (`data:image/webp;base64,…`) que segue no campo `images` do JSON de `POST`/`PATCH /api/opportunities` (`app/utils/image.ts`). Na edição, as imagens que ficam vão pelo `id` e as novas em base64; o formulário só envia `images` se a galeria mudar. A API aceita até 2 MB por imagem e devolve a galeria em base64 em todas as respostas (`images: [{ id, dataUrl }]`): os cartões mostram a capa (`<OpportunityPhoto>`) e o detalhe mostra todas, com uma vista ampliada (`<OpportunityGallery>`). Sem imagens, ou se a capa não carregar, aparece a fotografia da causa.
+
+O código está em `server/` (o encaminhamento), em `app/composables/usePublicApi.ts` (os pedidos directos) e em `app/composables/useAuth.ts` (a conta com sessão, carregada no SSR por `app/plugins/auth.ts`).
 
 ### Versão estática (HTML, CSS e JS puro)
 
@@ -62,7 +80,7 @@ Os detalhes estão em [`versao-html/LEIA-ME.md`](versao-html/LEIA-ME.md).
 | `/entrar`, `/registar`| Autenticação (voluntário ou organização)                | `auth`      |
 | `/painel`             | Painel (sessão): números, próximas actividades e recomendações (voluntário) ou as oportunidades da organização | `dashboard` |
 | `/painel/candidaturas` | As candidaturas do voluntário, com filtro e cancelamento | `dashboard` |
-| `/painel/oportunidades/nova` | Publicar uma oportunidade (organização)          | `dashboard` |
+| `/painel/oportunidades/nova` | Publicar uma oportunidade (organização), com até 5 imagens (opcional) | `dashboard` |
 | `/painel/oportunidades/:id` | Candidaturas recebidas: confirmar, recusar, concluir com as horas; apagar (organização) | `dashboard` |
 | `/painel/oportunidades/:id/editar` | Editar uma oportunidade (organização)     | `dashboard` |
 | `/guia-de-estilo`     | Guia vivo de cores, tipografia e componentes            | `default`   |
@@ -76,18 +94,18 @@ app/
   components/
     AppHeader / AppFooter / AppLogo / AppIcon / SectionHeading
     base/                 # <BaseButton> <BaseCard> <BaseBadge> <BaseInput> <BaseSelect> <BaseTextarea>
-    opportunity/          # <OpportunityCard>, <OpportunityForm> (publicar e editar)
+    opportunity/          # <OpportunityCard>, <OpportunityForm> (publicar e editar, com a galeria), <OpportunityPhoto> (a capa ou a fotografia da causa), <OpportunityGallery> (as imagens no detalhe)
     dashboard/StatCard.vue
     chart/                # <ChartFrame> <ChartBars> <ChartGroupedBars> <ChartDumbbell> <ChartSegmented>
     home/HeroSearch.vue   # <HomeHeroSearch> pesquisa "Onde / Quando / O quê" da página inicial
     media/                # <MediaPhoto> (WebP responsivo) <MediaVideo> (YouTube ao clicar) <MediaLightbox> <MediaVideoDialog>
     CountUp.vue           # números que contam até ao valor ao aparecerem
-  composables/            # useAuth (a conta com sessão), useCatalog (causas e províncias da API), useActiveOpportunity (transição cartão → detalhe)
+  composables/            # useAuth (a conta com sessão), usePublicApi (pedidos directos à API), useCatalog (causas e províncias), useActiveOpportunity (transição cartão → detalhe)
   layouts/                # default, auth, dashboard
   middleware/             # auth, guest, organizacao, voluntario, transicoes.global (View Transitions vs. transições do Vue)
   plugins/                # auth.ts (carrega a conta no SSR), catalog.ts (causas e províncias), reveal.ts (directiva v-reveal)
   pages/
-  utils/                  # formatação e datas de Angola, erros da API (api.ts), cores das causas, media.ts, impact.ts
+  utils/                  # formatação e datas de Angola, erros da API (api.ts), cores das causas, media.ts, impact.ts, image.ts (imagem → WebP → base64)
   error.vue               # páginas 404/500
 public/images/voluntariado/ # fotografias WebP (640/1280 px), licenças livres — créditos em /historias
 server/
@@ -95,7 +113,7 @@ server/
   api/[...path].ts        # encaminha o resto de /api/** para a API, com o access token
   middleware/session.ts   # IP do visitante e renovação da sessão antes de renderizar
   utils/kamba-api.ts      # pedidos à API, cookies da sessão e renovação dos tokens
-shared/                   # tipos (as respostas da API) e os rótulos dos estados das candidaturas
+shared/                   # tipos (as respostas da API), os rótulos dos estados das candidaturas e o baseUrl (utils/api-base.ts)
 ```
 
 ## Paleta de cores
